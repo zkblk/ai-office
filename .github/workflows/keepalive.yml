@@ -1,0 +1,6 @@
+# Keepalive: GitHub disables scheduled workflows (idea-inbox) after 60 days without repository activity.
+# This pushes an empty commit twice a month so the schedule never gets disabled.
+name: keepalive
+on: { schedule: [ { cron: "23 5 1,15 * *" } ], workflow_dispatch: {} }
+permissions: { contents: write }
+jobs: { keepalive: { runs-on: ubuntu-latest, steps: [ { uses: actions/checkout@v4 }, { name: Empty commit, run: "git config user.name 'github-actions[bot]' && git config user.email '41898282+github-actions[bot]@users.noreply.github.com' && git commit --allow-empty -m 'chore: keepalive for scheduled workflows' && git push" } ] } }
