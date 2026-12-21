@@ -65,6 +65,8 @@ A GitHub cron (every 15 min) is a fallback trigger; in practice GitHub runs it r
 | `NOTION_TOKEN` | GitHub Actions secrets | processor reads/writes Notion |
 | `YTDLP_COOKIES` | GitHub Actions secrets | YouTube login (separate Google account a.kablucho@gmail.com) |
 | `IG_COOKIES` | GitHub Actions secrets | Instagram login for yt-dlp (burner account), merged with YTDLP_COOKIES at run time |
+| `THREADS_COOKIES` | GitHub Actions secrets | Threads login (Netscape cookies.txt for threads.com), merged into the same jar; also sent on page fetches |
+| `LINKEDIN_COOKIES` | GitHub Actions secrets | LinkedIn login (Netscape cookies.txt for linkedin.com), merged into the same jar; also sent on page fetches |
 | `COBALT_COOKIES` | GitHub Actions secrets | Same Instagram session for Cobalt (carousel slides), JSON built from the cookies.txt |
 | `GITHUB_TOKEN` | Cloudflare Worker secret | fine-grained PAT, Actions read/write on this repo only; expires after 1 year |
 | `NOTION_VERIFICATION_TOKEN` | Cloudflare Worker secret | verifies webhook signatures (comma-separated if several) |
@@ -82,7 +84,8 @@ Each row is a page: Key points, Summary, Post text, Transcript, Slides text.
 - Retries: 3 attempts, then Status = Error with the reason. Setting Status back to New does **not** trigger the webhook (only new rows do) — run the workflow manually or wait for cron.
 - Instagram: without login, many posts return "empty media response" (yt-dlp) and only the first carousel image (Cobalt). Fix: log in to Instagram with a separate account, export its cookies and add them to `YTDLP_COOKIES` (Netscape cookies.txt may hold instagram.com and youtube.com together) and to `COBALT_COOKIES`.
 - YouTube: needs `YTDLP_COOKIES` (GitHub IPs are bot-checked); cookies expire if the account logs in elsewhere — re-export then.
-- LinkedIn: login wall, not supported yet.
+- LinkedIn and Threads: login wall. Add `LINKEDIN_COOKIES` / `THREADS_COOKIES`; page fetches then send the matching cookies.
+- Cookie export: keep `#HttpOnly_` lines. Session cookies (Instagram `sessionid`) are exported with that prefix; the workflow keeps them.
 - Quality: brand names can be misspelled in transcripts; on-screen text is read by OCR of up to 40 frames, so small or stylised text can still be missed; the LLM reads the first 12 000 chars.
 - GitHub cache (~5.6 GB models) is evicted after 7 days without runs → next run downloads again (+ a few minutes).
 - Public repo: code and logs are public; logs contain page ids only, never URLs or content.

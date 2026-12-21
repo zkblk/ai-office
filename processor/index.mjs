@@ -4,7 +4,7 @@
 // Runs in GitHub Actions (.github/workflows/idea-inbox.yml). The repo is public, so logs carry page ids only — never URLs or content.
 // Usage: node processor/index.mjs            process the queue
 //        node processor/index.mjs --count    print number of pending rows
-import{execFile}from'node:child_process';import{promisify}from'node:util';import{mkdtemp,readdir,rm,stat,writeFile}from'node:fs/promises';import{tmpdir}from'node:os';import{join}from'node:path';
+import{execFile}from'node:child_process';import{promisify}from'node:util';import{mkdtemp,readFile,readdir,rm,stat,writeFile}from'node:fs/promises';import{tmpdir}from'node:os';import{join}from'node:path';
 const run=promisify(execFile),env=process.env;
 const cfg={token:env.NOTION_TOKEN,ds:env.NOTION_DATA_SOURCE_ID,cobalt:(env.COBALT_URL||'').replace(/\/$/,''),parakeet:env.PARAKEET_CLI||'parakeet-cli',model:env.PARAKEET_MODEL,
   ollama:(env.OLLAMA_URL||'http://localhost:11434').replace(/\/$/,''),llm:env.LLM_MODEL||'qwen2.5:7b',lang:env.SUMMARY_LANGUAGE||'the same language as the content',
@@ -50,8 +50,11 @@ async function metadata(url){try{const{stdout}=await run('yt-dlp',['-J','--skip-
   // Carousel slides come back as playlist entries; the largest thumbnail of a photo entry is the photo itself, of a video entry its poster frame.
   const pic=e=>e?.thumbnails?.at(-1)?.url||e?.thumbnail||'';const images=[...new Set((j.entries?.length?j.entries.map(pic):[pic(j)]).filter(Boolean))].slice(0,20);
   return{title:j.title||'',author:j.uploader||j.channel||j.creator||'',caption:j.description||'',published:d?`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`:'',images}}catch{return{}}}
+// Cookie header for a URL, read from the same Netscape jar yt-dlp uses (Threads, LinkedIn, Instagram sit behind a login wall).
+let jar;async function cookieHeader(url){if(!cfg.ytCookies)return'';try{if(!jar)jar=(await readFile(cfg.ytCookies,'utf8')).split('\n').map(l=>l.replace(/^#HttpOnly_/,'')).filter(l=>l&&!l.startsWith('#')).map(l=>l.split('\t')).filter(f=>f.length>=7);
+  const host=new URL(url).hostname,now=Date.now()/1000;return jar.filter(([d,,,,exp])=>{const dom=d.replace(/^\./,'');return(host===dom||host.endsWith('.'+dom))&&(!Number(exp)||Number(exp)>now)}).map(f=>f[5]+'='+f[6]).join('; ')}catch{return''}}
 // Plain page text for articles and text posts: og tags + visible text.
-async function pageText(url){try{const r=await fetch(url,{headers:{'user-agent':'Mozilla/5.0 (compatible; IdeaInbox/1.0)'},signal:AbortSignal.timeout(30000)});if(!r.ok)return{};const html=await r.text();
+async function pageText(url){try{const cookie=await cookieHeader(url);const r=await fetch(url,{headers:{'user-agent':cookie?'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128 Safari/537.36':'Mozilla/5.0 (compatible; IdeaInbox/1.0)',...(cookie?{cookie}:{})},signal:AbortSignal.timeout(30000)});if(!r.ok)return{};const html=await r.text();
   const meta=k=>html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${k}["'][^>]+content=["']([^"']*)`,'i'))?.[1]||'';const dec=s=>s.replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#x([0-9a-f]+);/gi,(_,h)=>String.fromCodePoint(parseInt(h,16)));
   const body=(html.match(/<article[\s\S]*?<\/article>/i)?.[0]||html.match(/<body[\s\S]*<\/body>/i)?.[0]||'').replace(/<(script|style|noscript|svg|nav|footer|header)[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
   return{title:dec(meta('og:title')||html.match(/<title>([^<]*)/i)?.[1]||''),author:dec(meta('author')),caption:dec(meta('og:description')||meta('description')),article:dec(body).slice(0,30000)}}catch{return{}}}
