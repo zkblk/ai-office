@@ -93,8 +93,9 @@ jobs:
         run: |
           # One Netscape cookie jar for yt-dlp and page fetches: YouTube, Instagram, Threads, LinkedIn. The header line is mandatory.
           # Drop comments but keep "#HttpOnly_" lines: session cookies (e.g. Instagram sessionid) are exported with that prefix.
+          # sed, not grep: the step runs under "bash -e", and a grep without a match would end the loop after the first jar.
           if [ -n "$YTDLP_COOKIES$IG_COOKIES$THREADS_COOKIES$LINKEDIN_COOKIES" ]; then
-            { printf '# Netscape HTTP Cookie File\n'; for jar in "$YTDLP_COOKIES" "$IG_COOKIES" "$THREADS_COOKIES" "$LINKEDIN_COOKIES"; do printf '%s\n' "$jar" | grep -v '^#' ; printf '%s\n' "$jar" | grep '^#HttpOnly_' ; done; } | grep -v '^$' > "$RUNNER_TEMP/yt-cookies.txt"
+            { printf '# Netscape HTTP Cookie File\n'; for jar in "$YTDLP_COOKIES" "$IG_COOKIES" "$THREADS_COOKIES" "$LINKEDIN_COOKIES"; do printf '%s\n' "$jar" | sed -e '/^#HttpOnly_/b' -e '/^#/d' -e '/^$/d'; done; } > "$RUNNER_TEMP/yt-cookies.txt"
             export YTDLP_COOKIES_FILE="$RUNNER_TEMP/yt-cookies.txt"
           fi
           COBALT_URL=http://localhost:9000 PARAKEET_CLI=~/parakeet/parakeet-cli PARAKEET_MODEL=~/parakeet/model.gguf node processor/index.mjs
