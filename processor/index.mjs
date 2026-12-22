@@ -46,7 +46,8 @@ function paragraphs(s){const out=[];let cur='';for(const part of String(s).split
 // ---------- Extraction ----------
 const source=u=>/instagram\.com/.test(u)?'Instagram':/threads\.(net|com)/.test(u)?'Threads':/youtu\.?be/.test(u)?'YouTube':/linkedin\.com/.test(u)?'LinkedIn':'Web';
 const ytArgs=()=>['--no-warnings','--no-playlist','--quiet',...(cfg.ytCookies?['--cookies',cfg.ytCookies]:[])];
-async function metadata(url){try{const{stdout}=await run('yt-dlp',['-J','--skip-download',...ytArgs(),url],{timeout:90000,maxBuffer:64<<20});const j=JSON.parse(stdout),d=j.upload_date;
+// --ignore-no-formats-error: photo posts have no video formats, but their author, caption and image are still wanted.
+async function metadata(url){try{const{stdout}=await run('yt-dlp',['-J','--skip-download','--ignore-no-formats-error',...ytArgs(),url],{timeout:90000,maxBuffer:64<<20});const j=JSON.parse(stdout),d=j.upload_date;
   // Carousel slides come back as playlist entries; the largest thumbnail of a photo entry is the photo itself, of a video entry its poster frame.
   const pic=e=>e?.thumbnails?.at(-1)?.url||e?.thumbnail||'';const images=[...new Set((j.entries?.length?j.entries.map(pic):[pic(j)]).filter(Boolean))].slice(0,20);
   return{title:j.title||'',author:j.uploader||j.channel||j.creator||'',caption:j.description||'',published:d?`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`:'',images}}catch{return{}}}
