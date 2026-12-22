@@ -170,6 +170,13 @@ async function catalogAdd(tools,captureId){if(!cfg.catalog||catalogDown||!tools.
   return lines}
 
 // ---------- Job ----------
+// Instagram guard rails. The state lives in Notion: the pause note in Error marks a refused login, Source marks a processed post.
+const IG_DAILY=Number(env.INSTAGRAM_MAX_PER_DAY||20),IG_COOLDOWN_H=Number(env.INSTAGRAM_COOLDOWN_HOURS||6),IG_PAUSE_NOTE='[instagram-login-refused]';
+const igLoginError=/\[Instagram\].*(login page|rate-limit|login_required|checkpoint|challenge)/i;
+async function igBudget(){const since=h=>new Date(Date.now()-h*3600e3).toISOString(),q=filter=>notion(`data_sources/${cfg.ds}/query`,'POST',{page_size:100,filter});
+  const blocked=(await q({and:[{property:'Error',rich_text:{contains:IG_PAUSE_NOTE}},{timestamp:'last_edited_time',last_edited_time:{after:since(IG_COOLDOWN_H)}}]})).results.length>0;
+  const used=(await q({and:[{property:'Source',select:{equals:'Instagram'}},{timestamp:'created_time',created_time:{after:since(24)}}]})).results.length;
+  return{blocked,left:Math.max(0,IG_DAILY-used)}}
 async function handle(page,botId){const p=page.properties,id=page.id,title=plain(p.Name);
   const url=(p.URL?.url||(/^https?:\/\//.test(title.trim())?title.trim():'')).trim();const attempts=(p.Attempts?.number||0)+1;
   await update(id,{Status:{select:{name:'Processing'}},Attempts:{number:attempts},Error:{rich_text:[]}});
@@ -203,7 +210,10 @@ async function handle(page,botId){const p=page.properties,id=page.id,title=plain
     Tags:{multi_select:opts(d.tags)},Tools:{multi_select:opts(d.tools.map(t=>t.name))},People:{multi_select:opts(d.people)},Links:{rich_text:text(links.join('\n'))},Error:{rich_text:text(warnings.join('\n'))},Catalog:{select:{name:verdict}},'Catalog note':{rich_text:text(catalogNote.slice(0,1900))}});
   await writeBody(id,botId,[['Не получено',warnings],['Key points',arr(d.key_points).map(x=>typeof x==='object'&&x?Object.values(x).join(' '):String(x)).filter(Boolean)],['Summary',[d.summary,d.why_useful].filter(Boolean).join('\n\n')],['Инструменты',d.tools.map(t=>[t.name,t.url,t.what].filter(Boolean).join(' — '))],['Каталог ресурсов',catalog],['Post text',caption],['Transcript',transcript||(m.wav?'No speech detected.':'')],['Slides text',slideText],['Text on screen',screen],['Article text',article]],url);
   log(id,missing.length?'partial':'done',m.via||'text-only',transcript.length,'chars',screen.length,'screen chars',d.tools.length,'tools',catalog.length,'catalog')}
-  catch(e){const retry=attempts<cfg.maxAttempts;await update(id,{Status:{select:{name:retry?'New':'Error'}},Error:{rich_text:text(String(e.message).slice(0,1900))}}).catch(()=>{});log(id,retry?'failed, will retry':'failed')}
+  catch(e){const login=igLoginError.test(e.message),retry=login||attempts<cfg.maxAttempts;
+    // Instagram refused the login: that is not the post's fault. Keep the row New without counting the attempt and stop Instagram for this run.
+    await update(id,{Status:{select:{name:retry?'New':'Error'}},...(login?{Attempts:{number:attempts-1}}:{}),Error:{rich_text:text((login?IG_PAUSE_NOTE+' ':'')+String(e.message).slice(0,1800))}}).catch(()=>{});
+    log(id,login?'instagram login refused, paused':retry?'failed, will retry':'failed');if(login)return'ig-login'}
   finally{await rm(dir,{recursive:true,force:true})}}
 
 if(!cfg.token||!cfg.ds){console.error('NOTION_TOKEN and NOTION_DATA_SOURCE_ID are required');process.exit(1)}
@@ -213,8 +223,13 @@ if(process.argv.includes('--count')){console.log((await pending()).length);proce
 if(!cfg.model){console.error('PARAKEET_MODEL is required');process.exit(1)}
 const botId=(await notion('users/me')).id,start=Date.now();let done=0;const queue=await pending(cfg.maxItems);
 // Be gentle with Instagram: a few posts per run, a pause between them (none after the last item). The rest stays New for the next run.
-const igMax=Number(env.INSTAGRAM_MAX_PER_RUN||4);let igDone=0;
+// Two more limits are read from Notion, because runners keep no state between runs:
+//  - daily: at most INSTAGRAM_MAX_PER_DAY posts saved in the last 24 h get processed;
+//  - cooldown: after Instagram refuses the login, no Instagram request for INSTAGRAM_COOLDOWN_HOURS (then one post probes again).
+const igGuard=await igBudget().catch(e=>{log('instagram budget check failed:',e.message.slice(0,120));return{blocked:false,left:Infinity}});
+const igMax=Math.min(Number(env.INSTAGRAM_MAX_PER_RUN||4),igGuard.left);let igDone=0,igStop=igGuard.blocked;
+if(igStop)log('instagram paused: login was refused less than',IG_COOLDOWN_H,'h ago');else if(igMax<1)log('instagram paused: daily limit reached');
 for(const[i,page]of queue.entries()){if(Date.now()-start>cfg.budgetMs)break;const ig=source(page.properties.URL?.url||plain(page.properties.Name))==='Instagram';
-  if(ig&&igDone>=igMax)continue;await handle(page,botId);done++;if(ig)igDone++;
+  if(ig&&(igStop||igDone>=igMax))continue;const res=await handle(page,botId);done++;if(ig)igDone++;if(res==='ig-login'){igStop=true;continue}
   if(ig&&i<queue.length-1)await sleep(Number(env.INSTAGRAM_DELAY_SEC||45)*1000)}
 log('processed',done)
