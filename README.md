@@ -67,7 +67,7 @@ A GitHub cron (every 15 min) is a fallback trigger; in practice GitHub runs it r
 | `IG_COOKIES` | GitHub Actions secrets | Instagram login for yt-dlp (burner account), merged with YTDLP_COOKIES at run time |
 | `THREADS_COOKIES` | GitHub Actions secrets | Threads login (Netscape cookies.txt for threads.com), merged into the same jar; also sent on page fetches |
 | `LINKEDIN_COOKIES` | GitHub Actions secrets | LinkedIn login (Netscape cookies.txt for linkedin.com), merged into the same jar; also sent on page fetches |
-| `COBALT_COOKIES` | GitHub Actions secrets | Same Instagram session for Cobalt (carousel slides), JSON built from the cookies.txt |
+| `COBALT_COOKIES` | GitHub Actions secrets | Optional. Same Instagram session for Cobalt (carousel slides). The workflow builds it from `IG_COOKIES`; this secret is only a fallback |
 | `GITHUB_TOKEN` | Cloudflare Worker secret | fine-grained PAT, Actions read/write on this repo only; expires after 1 year |
 | `NOTION_VERIFICATION_TOKEN` | Cloudflare Worker secret | verifies webhook signatures (comma-separated if several) |
 

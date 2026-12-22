@@ -3,6 +3,7 @@
 #            YTDLP_COOKIES (YouTube, Netscape cookies.txt), IG_COOKIES (Instagram, Netscape cookies.txt),
 #            THREADS_COOKIES (Threads, Netscape cookies.txt), LINKEDIN_COOKIES (LinkedIn, Netscape cookies.txt),
 #            COBALT_COOKIES (Cobalt cookies.json: {"instagram":["mid=…; ig_did=…; csrftoken=…; ds_user_id=…; sessionid=…"]})
+#            COBALT_COOKIES is optional: the Cobalt file is built from IG_COOKIES; the secret is only a fallback.
 # Variables: NOTION_DATA_SOURCE_ID, optional LLM_MODEL, SUMMARY_LANGUAGE, MAX_ITEMS
 # The repo is public: logs are public. Never echo URLs, transcripts or secrets here.
 name: idea-inbox
@@ -80,9 +81,15 @@ jobs:
 
       - name: Start Cobalt
         if: steps.queue.outputs.pending != '0'
-        env: { COBALT_COOKIES: "${{ secrets.COBALT_COOKIES }}" }
+        env: { COBALT_COOKIES: "${{ secrets.COBALT_COOKIES }}", IG_COOKIES: "${{ secrets.IG_COOKIES }}" }
         run: |
           args=(-d -p 9000:9000 -e API_URL=http://localhost:9000/)
+          # One export of cookies.txt is enough: the Cobalt cookie file is built from IG_COOKIES when it holds Instagram cookies.
+          # COBALT_COOKIES is only the fallback, so an old value there cannot override a fresh IG_COOKIES.
+          if [ -n "$IG_COOKIES" ]; then
+            derived=$(printf '%s\n' "$IG_COOKIES" | python3 -c 'import sys,json; f=[l.rstrip("\n").removeprefix("#HttpOnly_").split("\t") for l in sys.stdin]; c="; ".join(x[5]+"="+x[6] for x in f if len(x)>=7 and not x[0].startswith("#") and x[0].lstrip(".").endswith("instagram.com")); print(json.dumps({"instagram":[c]}) if c else "")')
+            if [ -n "$derived" ]; then COBALT_COOKIES="$derived"; fi
+          fi
           if [ -n "$COBALT_COOKIES" ]; then printf '%s' "$COBALT_COOKIES" > "$RUNNER_TEMP/cookies.json"; args+=(-e COOKIE_PATH=/cookies.json -v "$RUNNER_TEMP/cookies.json:/cookies.json:ro"); fi
           docker run "${args[@]}" ghcr.io/imputnet/cobalt:11 >/dev/null
           for i in $(seq 1 30); do curl -sf localhost:9000/ >/dev/null && break; sleep 1; done
