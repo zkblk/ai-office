@@ -79,10 +79,11 @@ A GitHub cron (every 15 min) is a fallback trigger; in practice GitHub runs it r
 Each row is a page: Key points, Summary, Post text, Transcript, Slides text.
 
 ## Limits
-- Time: ~1.5 min runner setup + ~2–3 min per Reel, ~4–5 min per long article (LLM on CPU). One run at a time; ≤15 items / 45 min per run; 20 s pause between Instagram items.
+- Time: ~1.5 min runner setup + ~2–3 min per Reel, ~4–5 min per long article (LLM on CPU). One run at a time; ≤15 items / 45 min per run.
 - Partial: when the page was filled but something is missing (video not downloaded, only 1 carousel slide, list gated behind "comment X"), Status = Partial and the reason is in Error and in a "Не получено" section at the top of the page.
 - Retries: 3 attempts, then Status = Error with the reason. Setting Status back to New does **not** trigger the webhook (only new rows do) — run the workflow manually or wait for cron.
 - Instagram: without login, many posts return "empty media response" (yt-dlp) and only the first carousel image (Cobalt). Fix: log in to Instagram with a separate account, export its cookies and add them to `YTDLP_COOKIES` (Netscape cookies.txt may hold instagram.com and youtube.com together) and to `COBALT_COOKIES`.
+- Instagram load: the processor works one post at a time, one download per post, at most 4 Instagram posts per run with a 45 s pause (`INSTAGRAM_MAX_PER_RUN`, `INSTAGRAM_DELAY_SEC`). Parallel requests on one login got the burner account restricted on 2026-10-02 ("multiple sessions"). A restricted or logged-out account means dead cookies: log in again and re-export `IG_COOKIES` and `COBALT_COOKIES`.
 - YouTube: needs `YTDLP_COOKIES` (GitHub IPs are bot-checked); cookies expire if the account logs in elsewhere — re-export then.
 - LinkedIn and Threads: login wall. Add `LINKEDIN_COOKIES` / `THREADS_COOKIES`; page fetches then send the matching cookies.
 - Cookie export: keep `#HttpOnly_` lines. Session cookies (Instagram `sessionid`) are exported with that prefix; the workflow keeps them.

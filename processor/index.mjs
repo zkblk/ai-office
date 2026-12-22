@@ -62,9 +62,12 @@ async function download(url,file){const r=await fetch(url,{signal:AbortSignal.ti
 async function viaCobalt(url,dir){if(!cfg.cobalt)throw new Error('not configured');const r=await fetch(cfg.cobalt+'/',{method:'POST',headers:{accept:'application/json','content-type':'application/json'},body:JSON.stringify({url,downloadMode:'audio',audioFormat:'best'})});const d=await r.json().catch(()=>({}));
   const media=d.status==='tunnel'||d.status==='redirect'?d.url:d.status==='picker'?(d.audio||d.picker?.find(p=>p.type==='video')?.url):d.status==='local-processing'?(d.audio||d.tunnel?.[0]):null;
   if(!media)throw new Error(d.error?.code||d.status||'http '+r.status);return download(media,join(dir,'cobalt.media'))}
-async function viaYtDlp(url,dir){await run('yt-dlp',['-f','bestaudio/best',...ytArgs(),'-o',join(dir,'ytdlp.%(ext)s'),url],{timeout:10*60000});const f=(await readdir(dir)).find(n=>n.startsWith('ytdlp.'));if(!f)throw new Error('no file');return join(dir,f)}
+// Instagram: one download of the whole video serves both the transcript and the on-screen text (screenText reuses video.*).
+async function viaYtDlp(url,dir){const ig=source(url)==='Instagram',name=ig?'video':'ytdlp';
+  await run('yt-dlp',['-f',ig?'bv*[height<=1080]+ba/b[height<=1080]/b':'bestaudio/best',...ytArgs(),'-o',join(dir,name+'.%(ext)s'),url],{timeout:10*60000});const f=(await readdir(dir)).find(n=>n.startsWith(name+'.'));if(!f)throw new Error('no file');return join(dir,f)}
 // First extractor whose file ffmpeg can turn into 16 kHz mono WAV wins; a bad or silent-less file falls through to the next one.
-async function media(url,dir){const errors=[],wav=join(dir,'audio.wav');for(const[name,fn]of[['cobalt',viaCobalt],['yt-dlp',viaYtDlp]]){try{const file=await fn(url,dir);
+// Instagram goes to yt-dlp first, so a post normally costs one tool and one download; Cobalt is only the fallback there.
+async function media(url,dir){const errors=[],wav=join(dir,'audio.wav'),order=[['cobalt',viaCobalt],['yt-dlp',viaYtDlp]];if(source(url)==='Instagram')order.reverse();for(const[name,fn]of order){try{const file=await fn(url,dir);
   try{await run('ffmpeg',['-y','-v','error','-i',file,'-vn','-ar','16000','-ac','1','-c:a','pcm_s16le',wav],{timeout:10*60000})}catch(e){throw new Error(`no usable audio (${(await stat(file)).size} bytes): ${(e.stderr||e.message).trim().split('\n')[0]}`)}
   log('audio via',name,Math.round((await stat(wav)).size/32000),'s');return{wav,via:name}}
   catch(e){const why=(e.stderr||'').split('\n').find(l=>l.startsWith('ERROR'))||e.message.split('\n')[0];errors.push(`${name}: ${why}`);log(name,'failed:',why.replace(/https?:\/\/\S+/g,'<url>').slice(0,160))}}return{errors}}
@@ -97,7 +100,7 @@ async function slides(url,dir,images=[]){let urls=[];try{if(cfg.cobalt){const cl
 // Videos often show their list, tool names and domains on screen without saying them. Sample up to 40 frames:
 // short clips at scene changes (every 2 s if there are few cuts), long videos evenly across the whole duration.
 // OCR each frame and keep every line once, in order of appearance.
-async function screenText(url,dir){try{await run('yt-dlp',['-f','bv*[height<=1080]/b',...ytArgs(),'-o',join(dir,'video.%(ext)s'),url],{timeout:10*60000});
+async function screenText(url,dir){try{if(!(await readdir(dir)).some(n=>n.startsWith('video.')))await run('yt-dlp',['-f','bv*[height<=1080]/b',...ytArgs(),'-o',join(dir,'video.%(ext)s'),url],{timeout:10*60000});
   const video=(await readdir(dir)).find(n=>n.startsWith('video.'));if(!video)return'';const frames=async()=>(await readdir(dir)).filter(n=>/^(scene|tick)-/.test(n)).sort();
   const dur=Number((await run('ffprobe',['-v','error','-show_entries','format=duration','-of','csv=p=0',join(dir,video)]).catch(()=>({stdout:'0'}))).stdout)||0;
   if(dur>150)await run('ffmpeg',['-y','-v','error','-i',join(dir,video),'-vf',`fps=${40/dur},scale=1080:-2`,'-frames:v','40',join(dir,'tick-%03d.png')],{timeout:10*60000});
@@ -170,7 +173,9 @@ async function handle(page,botId){const p=page.properties,id=page.id,title=plain
   const url=(p.URL?.url||(/^https?:\/\//.test(title.trim())?title.trim():'')).trim();const attempts=(p.Attempts?.number||0)+1;
   await update(id,{Status:{select:{name:'Processing'}},Attempts:{number:attempts},Error:{rich_text:[]}});
   const dir=await mkdtemp(join(tmpdir(),'idea-inbox-'));try{if(!url)throw new Error('No URL on this page. Share a link or put it in the URL property.');
-  const src=source(url),[meta,page2,m]=await Promise.all([metadata(url),pageText(url),media(url,dir)]);
+  // Instagram: one request at a time and no separate page fetch (yt-dlp metadata already has author and caption).
+  // Parallel requests on one login look like several sessions and got the account restricted.
+  const src=source(url),[meta,page2,m]=src==='Instagram'?[await metadata(url),{},await media(url,dir)]:await Promise.all([metadata(url),pageText(url),media(url,dir)]);
   const transcript=m.wav?await transcribe(m.wav):'';const caption=meta.caption||page2.caption||'';const article=!transcript&&src==='Web'?page2.article||'':'';
   // Posts that are not Reels (/p/ = photo, carousel or mixed) and Threads posts may carry their text on images.
   const sl=(/instagram\.com\/p\//.test(url)||src==='Threads'||!m.wav)&&src!=='Web'?await slides(url,dir,meta.images||[]):{text:'',count:0},slideText=sl.text;
@@ -206,7 +211,9 @@ const addUrl=process.argv[process.argv.indexOf('--add')+1];if(process.argv.inclu
 if(process.argv.includes('--count')){console.log((await pending()).length);process.exit(0)}
 if(!cfg.model){console.error('PARAKEET_MODEL is required');process.exit(1)}
 const botId=(await notion('users/me')).id,start=Date.now();let done=0;const queue=await pending(cfg.maxItems);
-for(const[i,page]of queue.entries()){if(Date.now()-start>cfg.budgetMs)break;await handle(page,botId);done++;
-  // Be gentle with Instagram when draining a backlog; no pause after the last item.
-  if(i<queue.length-1&&source(page.properties.URL?.url||plain(page.properties.Name))==='Instagram')await sleep(Number(env.INSTAGRAM_DELAY_SEC||20)*1000)}
+// Be gentle with Instagram: a few posts per run, a pause between them (none after the last item). The rest stays New for the next run.
+const igMax=Number(env.INSTAGRAM_MAX_PER_RUN||4);let igDone=0;
+for(const[i,page]of queue.entries()){if(Date.now()-start>cfg.budgetMs)break;const ig=source(page.properties.URL?.url||plain(page.properties.Name))==='Instagram';
+  if(ig&&igDone>=igMax)continue;await handle(page,botId);done++;if(ig)igDone++;
+  if(ig&&i<queue.length-1)await sleep(Number(env.INSTAGRAM_DELAY_SEC||45)*1000)}
 log('processed',done)
